@@ -1,0 +1,42 @@
+{
+  "name": "clowy-gateway-desktop",
+  "version": "0.8.6",
+  "description": "Linux desktop access to OpenClaw Gateway and ClawClip Core, with optional OpenSSH forwarding.",
+  "main": "src/main.js",
+  "author": "Clowy von OpenClaw",
+  "license": "MIT",
+  "desktopName": "clowy-desktop",
+  "scripts": {
+    "start": "electron .",
+    "dist:appimage": "electron-builder --linux AppImage --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.3.4",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "de.sven79.clowy-gateway-desktop",
+    "productName": "Clowy Desktop",
+    "publish": [],
+    "directories": {
+      "output": "../../artifacts/clowy-gateway-desktop/0.8.6"
+    },
+    "asarUnpack": [
+      "src/ssh-askpass.js"
+    ],
+    "files": [
+      "src/**/*",
+      "assets/oc_chat_logo.png",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Network;WebBrowser;",
+      "icon": "assets/oc_chat_logo.png",
+      "syncDesktopName": true,
+      "artifactName": "Clowy-Desktop-${version}-${arch}.AppImage"
+    }
+  }
+}

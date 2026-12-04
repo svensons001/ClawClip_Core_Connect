@@ -13,7 +13,7 @@ Output: `release/0.8.6/Clowy-ClawClip-0.8.6-x86_64.AppImage`.
 
 ## Connection
 
-Direct mode is restricted to loopback (defaults to `http://127.0.0.1:4317/`). SSH mode uses the operating-system `ssh` and `ssh-keyscan` commands to forward to `127.0.0.1:4317` on the SSH server. The Core must listen on loopback there and expose `/healthz` and `/review`. The app contains no SSH credentials or reviewer token.
+Direct mode is restricted to loopback (defaults to `http://127.0.0.1:4317/`). SSH mode uses the operating-system `ssh` command for host-key discovery and forwarding to `127.0.0.1:4317` on the SSH server. The Core must listen on loopback there and expose `/healthz` and `/review`. The app contains no SSH credentials or reviewer token.
 
 The first SSH connection displays the server's SHA-256 host-key fingerprint. Independently verify it before confirming. OpenSSH enforces strict checking against this app's separately stored pinned keys. Any optional account password is used only for that connection attempt through a private local Askpass socket.
 

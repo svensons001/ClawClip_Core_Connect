@@ -365,8 +365,22 @@ function runCapture(command, args, timeoutMs = 10000) {
   });
 }
 
+async function destinationHostKeyPattern(config) {
+  const result = await runCapture("ssh", ["-G", "-p", String(config.sshPort), "-l", config.sshUser, "--", config.sshHost], 5000);
+  if (result.code !== 0) throw new Error("OpenSSH konnte die effektive SSH-Konfiguration nicht auswerten.");
+  const options = new Map(result.stdout.split(/\r?\n/).map(line => {
+    const separator = line.indexOf(" ");
+    return separator < 0 ? [line, ""] : [line.slice(0, separator), line.slice(separator + 1).trim()];
+  }));
+  const configuredAlias = options.get("hostkeyalias");
+  const hostname = configuredAlias && configuredAlias !== "none" ? configuredAlias : (options.get("hostname") || config.sshHost);
+  const port = Number(options.get("port") || config.sshPort);
+  return port === 22 ? hostname : `[${hostname}]:${port}`;
+}
+
 async function getTrustedHostKey(config, webContents) {
   const hostId = config.sshHost.toLowerCase() + ":" + config.sshPort;
+  const expectedHostPattern = await destinationHostKeyPattern(config);
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "clowy-hostkey-"));
   const temporaryKnownHosts = path.join(directory, "known_hosts");
   fs.writeFileSync(temporaryKnownHosts, "", { mode: 0o600 });
@@ -389,9 +403,9 @@ async function getTrustedHostKey(config, webContents) {
       probe = { stderr: "" };
     }
     const lines = fs.readFileSync(temporaryKnownHosts, "utf8");
-    const keys = parseKeyscanOutput(lines);
+    const keys = parseKeyscanOutput(lines).filter(candidate => candidate.hostPattern.split(",").includes(expectedHostPattern));
     if (!keys.length) {
-      throw new Error("OpenSSH konnte über die konfigurierte SSH-Verbindung keinen Hostkey ermitteln. Prüfe Alias, ProxyJump, Port und Netzwerkverbindung." + (probe.stderr.trim() ? "\n" + probe.stderr.trim().split(/\r?\n/).slice(-3).join("\n") : ""));
+      throw new Error("OpenSSH konnte keinen Hostkey für das konfigurierte Ziel ermitteln (" + expectedHostPattern + "). Prüfe SSH-Alias, ProxyJump, Port und Netzwerkverbindung." + (probe.stderr.trim() ? "\n" + probe.stderr.trim().split(/\r?\n/).slice(-3).join("\n") : ""));
     }
     const known = readKnownHosts()[hostId];
     const pinned = knownFingerprint(known);

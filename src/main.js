@@ -6,14 +6,26 @@ const os = require("node:os");
 const path = require("node:path");
 const net = require("node:net");
 
+const PRODUCT = require("../package.json").clowyProduct || "gateway";
+if (!["gateway", "clawclip"].includes(PRODUCT)) throw new Error("Unbekanntes Clowy-Produkt: " + PRODUCT);
+const APP_NAME = PRODUCT === "clawclip" ? "Clowy ClawClip" : "Clowy Gateway";
+const SERVICE_NAME = PRODUCT === "clawclip" ? "ClawClip Core" : "OpenClaw Gateway";
+const APP_DATA_DIR = PRODUCT === "clawclip" ? "clowy-clawclip" : "clowy-gateway";
+
+app.setName(APP_NAME);
+app.setPath("userData", path.join(app.getPath("appData"), APP_DATA_DIR));
+
 let setupWindow = null;
 let gatewayWindow = null;
 let sshProcess = null;
+let connectionQueue = Promise.resolve();
+let activeWindowIdentity = "";
 let askpassCleanup = null;
 const pendingHostKeyConfirmations = new Map();
 
 const setupFile = path.join(__dirname, "setup.html");
 const preloadFile = path.join(__dirname, "preload.js");
+const appIconFile = path.join(__dirname, "..", "assets", PRODUCT === "clawclip" ? "clowy-icon.png" : "oc_chat_logo.png");
 const configFile = () => path.join(app.getPath("userData"), "connection.json");
 const knownHostsFile = () => path.join(app.getPath("userData"), "known-hosts.json");
 
@@ -21,8 +33,10 @@ const SETTINGS_VERSION = 6;
 
 function defaultConfig() {
   return {
-    target: "gateway", mode: "direct", gatewayUrl: "https://chatoc.sven79.de/", coreUrl: "",
-    sshHost: "", sshUser: "", sshPort: 22, remoteHost: "127.0.0.1",
+    target: PRODUCT, mode: "direct",
+    gatewayUrl: PRODUCT === "gateway" ? "https://chatoc.sven79.de/" : "",
+    coreUrl: PRODUCT === "clawclip" ? "http://127.0.0.1:4317/" : "",
+    sshHost: "", sshUser: "", sshPort: 22, remoteHost: PRODUCT === "clawclip" ? "127.0.0.1" : "",
     gatewayPort: 18789, corePort: 4317, localPort: 18790
   };
 }
@@ -75,7 +89,7 @@ function readConfig() {
 function normalizeConfig(config) {
   const numberOrBlank = value => value === "" || value == null ? "" : Number(value);
   return {
-    target: config.target === "clawclip" ? "clawclip" : "gateway",
+    target: PRODUCT,
     mode: config.mode === "ssh" ? "ssh" : "direct",
     gatewayUrl: String(config.gatewayUrl || config.directUrl || "").trim(),
     coreUrl: String(config.coreUrl || "").trim(),
@@ -108,7 +122,8 @@ function saveKnownHost(hostId, key) {
   knownHosts[hostId] = {
     fingerprint: key.fingerprint,
     keyType: key.keyType,
-    publicKey: key.publicKey
+    publicKey: key.publicKey,
+    ...(key.hostPattern ? { hostPattern: key.hostPattern } : {})
   };
   fs.mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
   fs.writeFileSync(knownHostsFile(), JSON.stringify(knownHosts, null, 2), { mode: 0o600 });
@@ -117,7 +132,7 @@ function saveKnownHost(hostId, key) {
     const splitAt = id.lastIndexOf(":");
     const host = id.slice(0, splitAt);
     const port = id.slice(splitAt + 1);
-    const hostPattern = Number(port) === 22 ? host : `[${host}]:${port}`;
+    const hostPattern = record.hostPattern || (Number(port) === 22 ? host : `[${host}]:${port}`);
     return [`${hostPattern} ${record.keyType} ${record.publicKey}`];
   });
   fs.writeFileSync(path.join(app.getPath("userData"), "openssh-known-hosts"), lines.join("\n") + (lines.length ? "\n" : ""), { mode: 0o600 });
@@ -125,7 +140,7 @@ function saveKnownHost(hostId, key) {
 
 function setupMenu() {
   const template = [
-    { label: "Clowy Desktop", submenu: [
+    { label: APP_NAME, submenu: [
       { label: "Verbindung konfigurieren…", click: openSetup },
       { type: "separator" },
       { role: "quit" }
@@ -148,7 +163,8 @@ function openSetup() {
   }
   setupWindow = new BrowserWindow({
     width: 760, height: 900, minWidth: 560, minHeight: 680,
-    title: "OpenClaw Gateway Chat verbinden",
+    title: SERVICE_NAME + " verbinden",
+    icon: appIconFile,
     backgroundColor: "#10151d",
     webPreferences: { preload: preloadFile, contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
@@ -156,28 +172,41 @@ function openSetup() {
   setupWindow.on("closed", () => { setupWindow = null; });
 }
 
-let activeTarget = "gateway";
+let activeTarget = PRODUCT;
 
-function openGateway(url, target = "gateway") {
+function openGateway(url, target = PRODUCT, identity = url) {
   activeTarget = target;
+  const partition = "persist:clowy-" + crypto.createHash("sha256").update(target + "\0" + identity).digest("hex").slice(0, 24);
   const title = target === "clawclip" ? "ClawClip Core" : "OpenClaw Gateway Chat";
-  if (gatewayWindow && !gatewayWindow.isDestroyed()) {
+  if (gatewayWindow && !gatewayWindow.isDestroyed() && activeWindowIdentity === target + "\0" + identity) {
     gatewayWindow.setTitle(title);
     gatewayWindow.loadURL(url);
     gatewayWindow.focus();
     return;
   }
+  if (gatewayWindow && !gatewayWindow.isDestroyed()) {
+    const previousWindow = gatewayWindow;
+    gatewayWindow = null;
+    previousWindow.removeAllListeners("closed");
+    previousWindow.destroy();
+    stopTunnel();
+  }
+  activeWindowIdentity = target + "\0" + identity;
   gatewayWindow = new BrowserWindow({
     width: 1440, height: 960, minWidth: 900, minHeight: 650,
     title,
+    icon: appIconFile,
     backgroundColor: "#10151d",
     webPreferences: {
-      ...(target === "clawclip" ? { partition: "persist:clawclip-core" } : {}),
+      partition,
       contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false
     }
   });
   gatewayWindow.webContents.setWindowOpenHandler(({ url: target }) => {
-    shell.openExternal(target);
+    try {
+      const parsed = new URL(target);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") void shell.openExternal(parsed.toString()).catch(() => {});
+    } catch {}
     return { action: "deny" };
   });
   gatewayWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, failedUrl, isMainFrame) => {
@@ -189,7 +218,7 @@ function openGateway(url, target = "gateway") {
         : "\n\nPrüfe, ob Gateway-Adresse, Tunnel und Gateway-Dienst erreichbar sind."));
   });
   gatewayWindow.loadURL(url);
-  gatewayWindow.on("closed", () => { gatewayWindow = null; activeTarget = "gateway"; stopTunnel(); });
+  gatewayWindow.on("closed", () => { gatewayWindow = null; activeTarget = PRODUCT; activeWindowIdentity = ""; stopTunnel(); });
 }
 
 function validPort(port) { return Number.isInteger(port) && port > 0 && port < 65536; }
@@ -199,6 +228,16 @@ function remoteServicePort(config) {
 }
 
 function validate(config) {
+  for (const value of [config.gatewayUrl, config.coreUrl]) {
+    if (!value) continue;
+    let candidate;
+    try { candidate = new URL(value); } catch { throw new Error("Gespeicherte Dienstadressen müssen gültige HTTP(S)-URLs sein."); }
+    const tokenLike = params => [...params.keys()].some(key => /token|auth|secret|pass|key/i.test(key));
+    const fragmentParams = new URLSearchParams(candidate.hash.replace(/^#/, ""));
+    if (!["http:", "https:"].includes(candidate.protocol) || candidate.username || candidate.password || tokenLike(candidate.searchParams) || tokenLike(fragmentParams) || /(?:^|[#&])(?:token|auth|secret|password|key)=/i.test(candidate.hash)) {
+      throw new Error("Bitte keine Zugangsdaten oder Tokens in gespeicherten URLs verwenden. Die Anwendung übernimmt die Anmeldung.");
+    }
+  }
   if (config.mode === "direct") {
     let parsed;
     const directUrl = config.target === "clawclip" ? config.coreUrl : config.gatewayUrl;
@@ -210,9 +249,6 @@ function validate(config) {
         : "Bitte deine Gateway-URL eingeben, z. B. http://gateway.local:18789.");
     }
     if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("Nur HTTP- oder HTTPS-Adressen werden unterstützt.");
-    if (parsed.username || parsed.password || [...parsed.searchParams.keys()].some(key => /token|auth|secret|pass|key/i.test(key))) {
-      throw new Error("Bitte keine Zugangsdaten oder Tokens in der URL verwenden. Die Anwendung übernimmt die Anmeldung.");
-    }
     if (config.target === "clawclip" && !["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname)) {
       throw new Error("Direkter ClawClip-Zugriff ist nur über Loopback erlaubt. Für entfernte Cores bitte den SSH-Tunnel verwenden.");
     }
@@ -295,10 +331,10 @@ function parseKeyscanOutput(output) {
     if (!line || line.startsWith("#")) continue;
     const fields = line.trim().split(/\s+/);
     if (fields.length < 3) continue;
-    const [, keyType, publicKey] = fields;
+    const [hostPattern, keyType, publicKey] = fields;
     const raw = Buffer.from(publicKey, "base64");
     if (!raw.length || raw.toString("base64") !== publicKey) continue;
-    keys.push({ keyType, publicKey, fingerprint: fingerprintForPublicKey(publicKey) });
+    keys.push({ hostPattern, keyType, publicKey, fingerprint: fingerprintForPublicKey(publicKey) });
   }
   const preference = ["ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-rsa"];
   return keys.sort((a, b) => preference.indexOf(a.keyType) - preference.indexOf(b.keyType));
@@ -332,31 +368,46 @@ function runCapture(command, args, timeoutMs = 10000) {
 
 async function getTrustedHostKey(config, webContents) {
   const hostId = config.sshHost.toLowerCase() + ":" + config.sshPort;
-  let scan;
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "clowy-hostkey-"));
+  const temporaryKnownHosts = path.join(directory, "known_hosts");
+  fs.writeFileSync(temporaryKnownHosts, "", { mode: 0o600 });
   try {
-    scan = await runCapture("ssh-keyscan", [
-      "-T", "8", "-p", String(config.sshPort), "-t", "ed25519,ecdsa,rsa", config.sshHost
-    ], 10000);
-  } catch (error) {
-    if (error.code === "ENOENT") throw new Error("ssh-keyscan fehlt. Installiere auf Ubuntu/Zorin das Paket openssh-client.");
-    throw error;
+    const args = [
+      "-N", "-T", "-o", "StrictHostKeyChecking=accept-new",
+      "-o", "UserKnownHostsFile=" + temporaryKnownHosts,
+      "-o", "GlobalKnownHostsFile=/dev/null",
+      "-o", "UpdateHostKeys=no", "-o", "HashKnownHosts=no",
+      "-o", "PreferredAuthentications=none", "-o", "PubkeyAuthentication=no",
+      "-o", "PasswordAuthentication=no", "-o", "KbdInteractiveAuthentication=no",
+      "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "NumberOfPasswordPrompts=0",
+      "-p", String(config.sshPort), "-l", config.sshUser, "--", config.sshHost
+    ];
+    let probe;
+    try { probe = await runCapture("ssh", args, 12000); }
+    catch (error) {
+      if (error.code === "ENOENT") throw new Error("OpenSSH fehlt. Installiere auf Ubuntu/Zorin das Paket openssh-client.");
+      if (!String(error.message).includes("timed out")) throw error;
+      probe = { stderr: "" };
+    }
+    const lines = fs.readFileSync(temporaryKnownHosts, "utf8");
+    const keys = parseKeyscanOutput(lines);
+    if (!keys.length) {
+      throw new Error("OpenSSH konnte über die konfigurierte SSH-Verbindung keinen Hostkey ermitteln. Prüfe Alias, ProxyJump, Port und Netzwerkverbindung." + (probe.stderr.trim() ? "\n" + probe.stderr.trim().split(/\r?\n/).slice(-3).join("\n") : ""));
+    }
+    const known = readKnownHosts()[hostId];
+    const pinned = knownFingerprint(known);
+    let key = pinned ? keys.find(candidate => candidate.fingerprint === pinned) : null;
+    if (!key) {
+      key = keys[0];
+      const confirmation = requestHostKeyConfirmation(webContents, hostId, config.sshHost, config.sshPort, key, pinned);
+      if (!await confirmation.promise) throw new Error("SSH-Hostkey wurde nicht bestätigt; Tunnel abgebrochen.");
+    } else {
+      saveKnownHost(hostId, key);
+    }
+    return key;
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
   }
-  const keys = parseKeyscanOutput(scan.stdout);
-  if (!keys.length) {
-    throw new Error("Der SSH-Server lieferte keinen Hostkey. Prüfe SSH-Adresse, Port und Netzwerkverbindung.");
-  }
-
-  const known = readKnownHosts()[hostId];
-  const pinned = knownFingerprint(known);
-  let key = pinned ? keys.find(candidate => candidate.fingerprint === pinned) : null;
-  if (!key) {
-    key = keys[0];
-    const confirmation = requestHostKeyConfirmation(webContents, hostId, config.sshHost, config.sshPort, key, pinned);
-    if (!await confirmation.promise) throw new Error("SSH-Hostkey wurde nicht bestätigt; Tunnel abgebrochen.");
-  } else {
-    saveKnownHost(hostId, key);
-  }
-  return key;
 }
 
 function shellQuote(value) {
@@ -364,7 +415,7 @@ function shellQuote(value) {
 }
 
 async function createAskpass(password) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-gateway-"));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "clowy-ssh-"));
   fs.chmodSync(directory, 0o700);
   const socketPath = path.join(directory, "askpass.sock");
   const wrapperPath = path.join(directory, "askpass");
@@ -449,7 +500,7 @@ async function startTunnel(config, password, webContents) {
     "-o", "ServerAliveInterval=30",
     "-o", "ServerAliveCountMax=3",
     "-o", "StrictHostKeyChecking=yes",
-    "-o", "UserKnownHostsFile=" + knownHostsPath,
+    "-o", "UserKnownHostsFile=" + knownHostsPath.replace(/([\\\s])/g, "\\$1"),
     "-o", "GlobalKnownHostsFile=/dev/null",
     "-o", "HostKeyAlgorithms=" + opensshHostKeyAlgorithms(key.keyType),
     "-o", "BatchMode=" + (password ? "no" : "yes"),
@@ -527,6 +578,16 @@ async function startTunnel(config, password, webContents) {
   });
 }
 
+ipcMain.handle("app:product", event => {
+  if (!event.senderFrame.url.startsWith("file://")) throw new Error("Not allowed");
+  return {
+    id: PRODUCT,
+    appName: APP_NAME,
+    serviceName: SERVICE_NAME,
+    icon: PRODUCT === "clawclip" ? "../assets/clowy-icon.png" : "../assets/oc_chat_logo.png"
+  };
+});
+
 ipcMain.handle("connection:get", event => {
   if (!event.senderFrame.url.startsWith("file://")) throw new Error("Not allowed");
   return readConfig();
@@ -565,19 +626,23 @@ async function getClawClipUiUrl(baseUrl) {
       if (reviewerApiStatus === 404) {
         throw new Error("Der ClawClip Core ist erreichbar, stellt aber nur die Agent-API bereit. Die Reviewer-Oberfläche (/review) und Human-API (/api/v1/human/task-proposals) fehlen auf dem Server. Ein AppImage-Update allein kann diese Core-Routen nicht hinzufügen; der Core-Server muss aktualisiert werden.");
       }
+      if (reviewerApiStatus === 0 || reviewerApiStatus >= 500) {
+        throw new Error("Die Reviewer-API-Prüfung war nicht aussagekräftig (Netzwerkfehler oder HTTP " + reviewerApiStatus + "). Bitte Verbindung prüfen und erneut versuchen.");
+      }
       throw new Error("Der ClawClip Core besitzt Reviewer-API-Routen, aber keine Weboberfläche unter /review. Bitte die passende Core-Version bereitstellen.");
     }
     throw new Error("Die ClawClip-Core-Oberfläche ist nicht verfügbar (HTTP " + response.status + ").");
   } catch (error) {
     if (error && error.message && error.message.includes("Der ClawClip Core ist erreichbar")) throw error;
     if (error && error.message && error.message.includes("Der ClawClip Core besitzt")) throw error;
+    if (error && error.message && error.message.includes("Reviewer-API-Prüfung war nicht aussagekräftig")) throw error;
     throw new Error("ClawClip-Core-Oberfläche unter /review nicht erreichbar. Prüfe Core, Tunnel und Verbindung.");
   }
 }
 
-ipcMain.handle("connection:connect", async (event, input, password) => {
+async function connect(event, input, password) {
   if (!event.senderFrame.url.startsWith("file://")) throw new Error("Not allowed");
-  const config = normalizeConfig(input || {});
+  const config = normalizeConfig({ ...(input || {}), target: PRODUCT });
   let sshPassword = typeof password === "string" ? password : "";
   validate(config);
   if (gatewayWindow && !gatewayWindow.isDestroyed() && activeTarget !== config.target) {
@@ -600,24 +665,36 @@ ipcMain.handle("connection:connect", async (event, input, password) => {
     if (config.target === "clawclip") {
       try {
         await waitForClawClipCore(forwardedUrl);
-        openGateway(await getClawClipUiUrl(forwardedUrl), config.target);
+        openGateway(await getClawClipUiUrl(forwardedUrl), config.target, connectionIdentity(config));
       } catch (error) {
         stopTunnel();
         throw error;
       }
     } else {
-      openGateway(forwardedUrl, config.target);
+      openGateway(forwardedUrl, config.target, connectionIdentity(config));
     }
   } else {
     stopTunnel();
     if (config.target === "clawclip") {
       await waitForClawClipCore(targetUrl);
-      openGateway(await getClawClipUiUrl(targetUrl), config.target);
+      openGateway(await getClawClipUiUrl(targetUrl), config.target, connectionIdentity(config));
     } else {
-      openGateway(targetUrl, config.target);
+      openGateway(targetUrl, config.target, connectionIdentity(config));
     }
   }
   return { ok: true };
+}
+
+function connectionIdentity(config) {
+  return config.mode === "direct"
+    ? new URL(config.target === "clawclip" ? config.coreUrl : config.gatewayUrl).origin + new URL(config.target === "clawclip" ? config.coreUrl : config.gatewayUrl).pathname
+    : [config.target, config.sshHost.toLowerCase(), config.sshUser, config.sshPort, config.remoteHost, remoteServicePort(config)].join("|");
+}
+
+ipcMain.handle("connection:connect", (event, input, password) => {
+  const attempt = connectionQueue.then(() => connect(event, input, password));
+  connectionQueue = attempt.catch(() => {});
+  return attempt;
 });
 
 if (process.platform === "linux") {

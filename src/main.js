@@ -189,7 +189,6 @@ function openGateway(url, target = PRODUCT, identity = url) {
     gatewayWindow = null;
     previousWindow.removeAllListeners("closed");
     previousWindow.destroy();
-    stopTunnel();
   }
   activeWindowIdentity = target + "\0" + identity;
   gatewayWindow = new BrowserWindow({
@@ -373,7 +372,7 @@ async function getTrustedHostKey(config, webContents) {
   fs.writeFileSync(temporaryKnownHosts, "", { mode: 0o600 });
   try {
     const args = [
-      "-N", "-T", "-o", "StrictHostKeyChecking=accept-new",
+      "-N", "-T", "-S", "none", "-o", "StrictHostKeyChecking=accept-new",
       "-o", "UserKnownHostsFile=" + temporaryKnownHosts,
       "-o", "GlobalKnownHostsFile=/dev/null",
       "-o", "UpdateHostKeys=no", "-o", "HashKnownHosts=no",

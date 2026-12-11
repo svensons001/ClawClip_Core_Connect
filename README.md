@@ -42,3 +42,9 @@ The app uses Electron context isolation and disables Node integration for remote
 - ClawClip Core must be separately deployed and reachable on loopback at the SSH destination.
 - This is a desktop transport/UI client, not a production deployment manager or plugin installer.
 - The live Core has migrations 1–3 and serves `/review`. Sven's separate reviewer credential is provisioned and scoped to pilot project `clowy-pilot-2026-12`; login and its empty proposal-list request were verified. Core grants OpenClaw `main` only `tasks.propose.create` for this pilot. Proposal creation remains unavailable until `clawclip_propose_task` is allowlisted for `main` in the Gateway.
+
+## License
+
+If this change is merged, the repository version from that merge onward will be licensed under the PolyForm Noncommercial License 1.0.0; see [LICENSE](./LICENSE). This is source-available, not an OSI-approved Open Source license. Commercial use requires a separate paid commercial license; contact Sven Hotzkow at svensons001@gmail.com. PolyForm Noncommercial also permits use by the organization types listed in the license regardless of funding source; see the license for exact scope.
+
+Earlier revisions retain any rights granted under their then-applicable license. This change does not revoke rights already granted; versions previously offered under MIT remain under their existing MIT grants.

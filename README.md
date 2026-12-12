@@ -1,5 +1,3 @@
-Source: Web Fetch
----
 # Clowy Desktop
 
 Clowy Desktop opens either the OpenClaw Gateway Control UI or the ClawClip Core UI in a sandboxed Electron window. For remote services it can create an on-demand SSH local forward with the host's OpenSSH client. The ClawClip Core remains a separate service; its OpenClaw plugin remains installed on the Gateway host and accesses the Core API there.
@@ -50,4 +48,4 @@ The app uses Electron context isolation and disables Node integration for remote
 This repository version is licensed under the MIT License; see [LICENSE](./LICENSE).
 
 Earlier revisions remain subject to the licenses under which they were offered. This change does not revoke rights already granted.
-<<<END_EXTERNAL_UNTRUSTED_CONTENT id="b746f4e9f5598996"
+<<<END_EXTERNAL_UNTRUSTED_CONTENT id="b746f4e9f5598996">>>

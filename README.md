@@ -41,11 +41,11 @@ The app uses Electron context isolation and disables Node integration for remote
 - The default Gateway URL depends on the public HTTPS reverse proxy being available. Core stays loopback-only and needs a per-user SSH tunnel from a reachable host for remote access; the deployed Core must include its reviewer UI at /review.
 - ClawClip Core must be separately deployed and reachable on loopback at the SSH destination.
 - This is a desktop transport/UI client, not a production deployment manager or plugin installer.
-- The live Core has migrations 1–3 and serves `/review`. Sven's separate reviewer credential is provisioned and scoped to pilot project `clowy-pilot-2026-12`; login and its empty proposal-list request were verified. Core grants OpenClaw `main` only `tasks.propose.create` for this pilot. Proposal creation remains unavailable until `clawclip_propose_task` is allowlisted for `main` in the Gateway.
+- The live Core has migrations 1â3 and serves `/review`. Sven's separate reviewer credential is provisioned and scoped to pilot project `clowy-pilot-2026-12`; login and its empty proposal-list request were verified. Core grants OpenClaw `main` only `tasks.propose.create` for this pilot. Proposal creation remains unavailable until `clawclip_propose_task` is allowlisted for `main` in the Gateway.
 
 ## License
 
-This repository version is licensed under the MIT License; see [LICENSE](./LICENSE).
+This repository version is licensed under the PolyForm Noncommercial License 1.0.0; see [LICENSE](./LICENSE).
 
 Earlier revisions remain subject to the licenses under which they were offered. This change does not revoke rights already granted.
 <<<END_EXTERNAL_UNTRUSTED_CONTENT id="b746f4e9f5598996">>>

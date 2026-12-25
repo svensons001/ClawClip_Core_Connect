@@ -45,7 +45,7 @@ The app uses Electron context isolation and disables Node integration for remote
 
 ## License
 
-This repository version is licensed under the PolyForm Noncommercial License 1.0.0; see [LICENSE](./LICENSE).
+MIT License - Copyright (c) 2026 Sven Hotzkow
 
 Earlier revisions remain subject to the licenses under which they were offered. This change does not revoke rights already granted.
 <<<END_EXTERNAL_UNTRUSTED_CONTENT id="b746f4e9f5598996">>>
